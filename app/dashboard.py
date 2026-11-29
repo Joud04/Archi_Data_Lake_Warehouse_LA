@@ -610,7 +610,7 @@ with tab_store:
         if query:
             shown = shown[shown["game_name"].str.contains(query, case=False, regex=False, na=False)]
         sort_col, descending = STORE_SORTS[sort_label]
-        shown = shown.sort_values([sort_col, "n_reviews"], ascending=[descending, False])
+        shown = shown.sort_values([sort_col, "n_reviews"], ascending=[not descending, False])
         st.caption(
             f"{fmt_int(len(shown))} jeux correspondent · tri « {sort_label.lower()} » · "
             f"{fmt_int(min(page_size, len(shown)))} capsules affichées"
