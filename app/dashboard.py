@@ -7,6 +7,7 @@ une fois par Spark (driver 512 Mo), converties en pandas et gardées en cache.
 
 import re
 import warnings
+from html import escape
 
 import numpy as np
 import pandas as pd
@@ -101,37 +102,209 @@ PALETTES = {
     },
 }
 
-CSS = """
-<style>
-.block-container {padding-top: 2.2rem; padding-bottom: 3rem;}
-[data-testid="stMetric"] {
-    background: rgba(102, 192, 244, 0.06);
-    border: 1px solid rgba(102, 192, 244, 0.22);
-    border-radius: 12px;
-    padding: 14px 18px;
+# Surfaces du magasin, injectées en variables CSS (`--st-*`) pour que le thème clair reste lisible
+SURFACES = {
+    "dark": {
+        "nav": "#171a21",
+        "panel": "#16202d",
+        "panel-hi": "#1f2d3d",
+        "line": "rgba(102, 192, 244, 0.16)",
+        "ink": "#c7d5e0",
+        "dim": "#8ba3b8",
+        "capsule": "#0e1620",
+        "shadow": "rgba(0, 0, 0, 0.45)",
+    },
+    "light": {
+        "nav": "#dde5ee",
+        "panel": "#ffffff",
+        "panel-hi": "#eef2f7",
+        "line": "rgba(27, 40, 56, 0.14)",
+        "ink": "#1b2838",
+        "dim": "#5c6b7a",
+        "capsule": "#ccd6e0",
+        "shadow": "rgba(27, 40, 56, 0.16)",
+    },
 }
-[data-testid="stMetricLabel"] p {font-size: 0.85rem; opacity: 0.85;}
+# Résumés d'avis de la boutique Steam : (seuil de satisfaction, avis minimum, libellé, couleur Steam)
+REVIEW_TIERS = [
+    (0.95, 500, "Extrêmement positives", "#66c0f4"),
+    (0.80, 50, "Très positives", "#66c0f4"),
+    (0.80, 0, "Positives", "#66c0f4"),
+    (0.70, 0, "Plutôt positives", "#66c0f4"),
+    (0.40, 0, "Moyennes", "#b9a074"),
+    (0.20, 0, "Plutôt négatives", "#a34c25"),
+    (0.00, 500, "Extrêmement négatives", "#a34c25"),
+    (0.00, 50, "Très négatives", "#a34c25"),
+    (0.00, 0, "Négatives", "#a34c25"),
+]
+# Visuels officiels de la boutique (présentation seule : aucune donnée n'est lue ailleurs que dans Gold)
+CAPSULE_URL = "https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/header.jpg"
+STORE_URL = "https://store.steampowered.com/app/{app_id}/"
+STORE_SORTS = {  # libellé du tri -> (colonne, ordre décroissant)
+    "Les plus commentés": ("n_reviews", True),
+    "Les mieux notés (borne de Wilson)": ("wilson", True),
+    "Les plus joués": ("median_playtime", True),
+    "Les plus récents": ("release_year", True),
+    "Prix croissant": ("price", False),
+    "Prix décroissant": ("price", True),
+}
+
+STORE_CSS = """
+<style>
+/* ---------- Typographie et chrome de la boutique ---------- */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stSidebar"] {
+    font-family: "Motiva Sans", Arial, Helvetica, sans-serif;
+}
+.block-container {padding-top: 3.1rem; padding-bottom: 3rem; max-width: 1560px;}
+h1, h2, h3, h4, h5 {letter-spacing: 0.01em;}
+
+/* Barre de navigation : logo, rayons du magasin et compteur de corpus */
+.steam-nav {
+    display: flex; align-items: center; gap: 22px; flex-wrap: wrap;
+    background: linear-gradient(180deg, var(--st-nav) 0%, color-mix(in srgb, var(--st-nav) 82%, #000) 100%);
+    border: 1px solid var(--st-line); border-radius: 4px;
+    padding: 11px 18px; margin: 0 0 16px 0; box-shadow: 0 2px 10px var(--st-shadow);
+}
+.steam-nav .brand {display: flex; align-items: center; gap: 11px;}
+.steam-nav .cog {
+    width: 28px; height: 28px; border-radius: 50%; flex: 0 0 28px;
+    background: radial-gradient(circle at 34% 32%, #8ed3f8 0 30%, #2d82b8 31% 62%, #1b5b86 63% 100%);
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.18);
+}
+.steam-nav .brand b {font-size: 1.02rem; letter-spacing: 0.17em; text-transform: uppercase;}
+.steam-nav .brand span {display: block; font-size: 0.7rem; color: var(--st-dim); letter-spacing: 0.1em;}
+.steam-nav .rayons {display: flex; gap: 18px; font-size: 0.8rem; text-transform: uppercase;
+    letter-spacing: 0.09em; color: var(--st-dim);}
+.steam-nav .rayons b {color: var(--st-accent); border-bottom: 2px solid var(--st-accent); padding-bottom: 2px;}
+.steam-nav .spacer {flex: 1 1 40px;}
+.steam-nav .corpus {
+    font-size: 0.78rem; color: var(--st-dim); border: 1px solid var(--st-line);
+    border-radius: 3px; padding: 5px 11px; background: rgba(0, 0, 0, 0.18);
+}
+.steam-nav .corpus b {color: var(--st-ink);}
+
+/* ---------- Grille de capsules ---------- */
+.caps-grid {display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 14px;
+    margin: 2px 0 18px 0;}
+.caps {
+    display: block; text-decoration: none !important; color: var(--st-ink) !important;
+    background: linear-gradient(180deg, var(--st-panel-hi) 0%, var(--st-panel) 100%);
+    border: 1px solid var(--st-line); border-radius: 4px; overflow: hidden;
+    box-shadow: 0 1px 6px var(--st-shadow); transition: transform .12s ease, box-shadow .12s ease;
+}
+.caps:hover {transform: translateY(-3px); box-shadow: 0 8px 20px var(--st-shadow);
+    border-color: var(--st-accent);}
+/* Vignette : le visuel officiel se superpose au motif, qui reste visible si l'image manque */
+.art, .mini {
+    position: relative; background-color: var(--st-capsule); overflow: hidden;
+    background-image: repeating-linear-gradient(135deg, rgba(102, 192, 244, 0.13) 0 9px,
+        rgba(102, 192, 244, 0.04) 9px 18px);
+}
+.shot {position: absolute; inset: 0; background-size: cover; background-position: center;}
+.caps .art {aspect-ratio: 460 / 215; border-bottom: 1px solid var(--st-line);}
+.caps .body {padding: 9px 11px 11px 11px;}
+.caps .name {font-weight: 700; font-size: 0.93rem; line-height: 1.25; margin-bottom: 6px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    min-height: 2.4em;}
+.caps .tags {display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px;}
+.caps .tags span {font-size: 0.68rem; padding: 2px 7px; border-radius: 2px; color: var(--st-dim);
+    background: rgba(102, 192, 244, 0.1); border: 1px solid var(--st-line);}
+.caps .foot {display: flex; align-items: baseline; justify-content: space-between; gap: 8px;}
+.caps .rev {font-size: 0.76rem; font-weight: 700;}
+.caps .price {font-size: 0.86rem; font-weight: 700; white-space: nowrap;}
+.caps .price.free {color: #a4d007;}
+.caps .meta {font-size: 0.7rem; color: var(--st-dim); margin-top: 6px;}
+
+/* ---------- Jeu à la une ---------- */
+.hero {
+    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0;
+    background: linear-gradient(135deg, var(--st-panel-hi) 0%, var(--st-panel) 100%);
+    border: 1px solid var(--st-line); border-radius: 4px; overflow: hidden;
+    box-shadow: 0 4px 18px var(--st-shadow); margin-bottom: 18px;
+}
+.hero .art {min-height: 250px;}
+.hero .side {padding: 16px 20px 18px 20px;}
+.hero .eyebrow {font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--st-accent); margin-bottom: 4px;}
+.hero h3 {margin: 0 0 10px 0; font-size: 1.45rem; line-height: 1.2;}
+.hero .rev {font-size: 0.95rem; font-weight: 700; margin-bottom: 10px;}
+.hero .rev small {color: var(--st-dim); font-weight: 400;}
+.hero .kpis {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px;
+    margin-bottom: 12px;}
+.hero .kpis div {font-size: 0.82rem; color: var(--st-dim);}
+.hero .kpis b {display: block; font-size: 1.02rem; color: var(--st-ink);}
+.hero .why {font-size: 0.86rem; line-height: 1.45; border-left: 3px solid var(--st-accent);
+    padding-left: 11px; color: var(--st-ink);}
+.hero .cta {display: inline-block; margin-top: 13px; padding: 7px 18px; border-radius: 3px;
+    font-size: 0.82rem; font-weight: 700; text-decoration: none !important; color: #fff !important;
+    background: linear-gradient(180deg, #47bfff 0%, #1a44c2 100%);}
+
+/* ---------- Rayons latéraux (listes compactes) ---------- */
+.shelf {background: var(--st-panel); border: 1px solid var(--st-line); border-radius: 4px; padding: 4px 0;}
+.shelf .row {display: flex; gap: 10px; align-items: center; padding: 7px 11px; text-decoration: none
+    !important; color: var(--st-ink) !important; border-bottom: 1px solid var(--st-line);}
+.shelf .row:last-child {border-bottom: 0;}
+.shelf .row:hover {background: var(--st-panel-hi);}
+.shelf .mini {width: 62px; height: 29px; flex: 0 0 62px; border-radius: 2px;}
+.shelf .txt {min-width: 0;}
+.shelf .txt b {display: block; font-size: 0.8rem; font-weight: 600; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;}
+.shelf .txt span {font-size: 0.7rem; color: var(--st-dim);}
+
+/* ---------- Composants Streamlit habillés en panneaux Steam ---------- */
+[data-testid="stMetric"] {
+    background: linear-gradient(180deg, var(--st-panel-hi) 0%, var(--st-panel) 100%);
+    border: 1px solid var(--st-line); border-radius: 4px; padding: 13px 17px;
+    box-shadow: 0 1px 6px var(--st-shadow);
+}
+[data-testid="stMetricLabel"] p {font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--st-dim);}
 [data-testid="stMetricValue"] {font-weight: 700;}
+[data-testid="stSidebar"] {background: var(--st-nav); border-right: 1px solid var(--st-line);}
+[data-testid="stSidebar"] h2 {letter-spacing: 0.1em; text-transform: uppercase; font-size: 1rem;}
+div[data-testid="stVerticalBlockBorderWrapper"] > div > div[data-testid="stVerticalBlock"] {gap: 0.6rem;}
 .hero-badges span {
-    display: inline-block; margin: 0 6px 6px 0; padding: 2px 10px; border-radius: 999px;
-    border: 1px solid rgba(102, 192, 244, 0.35); font-size: 0.8rem;
+    display: inline-block; margin: 0 6px 6px 0; padding: 3px 11px; border-radius: 3px; font-size: 0.78rem;
+    color: var(--st-dim); background: rgba(102, 192, 244, 0.1); border: 1px solid var(--st-line);
 }
 .insight {
-    border-left: 3px solid #66c0f4; background: rgba(102, 192, 244, 0.07);
-    padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 4px 0 18px 0; font-size: 0.93rem;
+    border-left: 3px solid var(--st-accent);
+    background: linear-gradient(90deg, rgba(102, 192, 244, 0.1) 0%, rgba(102, 192, 244, 0.03) 100%);
+    padding: 11px 15px; border-radius: 0 4px 4px 0; margin: 4px 0 18px 0; font-size: 0.92rem;
 }
-.stTabs [data-baseweb="tab-list"] {gap: 6px;}
-.stTabs [data-baseweb="tab"] {padding: 8px 14px;}
+.stTabs [data-baseweb="tab-list"] {gap: 2px; border-bottom: 1px solid var(--st-line);}
+.stTabs [data-baseweb="tab"] {
+    padding: 9px 16px; font-size: 0.84rem; text-transform: uppercase; letter-spacing: 0.07em;
+    border-radius: 3px 3px 0 0;
+}
+.stTabs [aria-selected="true"] {background: var(--st-panel-hi);}
+.stButton button {
+    background: linear-gradient(180deg, #47bfff 0%, #1a44c2 100%); color: #fff; border: 0;
+    border-radius: 3px; font-weight: 600;
+}
+.stButton button:hover {background: linear-gradient(180deg, #66d0ff 0%, #2452d8 100%); color: #fff;}
 </style>
 """
 
-st.set_page_config(page_title="Steam Lakehouse Analytics", page_icon="🎮", layout="wide")
-st.markdown(CSS, unsafe_allow_html=True)
+st.set_page_config(
+    page_title="Steam Lakehouse Analytics",
+    page_icon="🎮",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 # Thème imposé par la configuration (docker-compose : STREAMLIT_THEME_BASE=dark), sinon celui du navigateur
 _theme_base = st.get_option("theme.base") or getattr(st.context.theme, "type", None)
 THEME = "light" if _theme_base == "light" else "dark"
 PAL = PALETTES[THEME]
 SEGMENT_COLORS = dict(zip(SEGMENT_ORDER, PAL["segments"]))
+st.markdown(
+    "<style>:root{"
+    + "".join(f"--st-{name}: {value};" for name, value in SURFACES[THEME].items())
+    + f"--st-accent: {PAL['accent']};"
+    + "}</style>"
+    + STORE_CSS,
+    unsafe_allow_html=True,
+)
 
 
 # ======================================================================================================
@@ -191,6 +364,63 @@ def wavg(df: pd.DataFrame, col: str) -> float:
 
 def tier_label(tier: str) -> str:
     return tier.split(". ", 1)[-1]
+
+
+def price_label(price: float) -> str:
+    return "Gratuit" if price == 0 else f"{num(price, 2)} £"
+
+
+def wilson_lower(ratio: pd.Series, n: pd.Series, z: float = 1.96) -> pd.Series:
+    """Borne basse de l'intervalle de Wilson à 95 % (même formule que le classement J3)."""
+    denom = 1 + z**2 / n
+    centre = ratio + z**2 / (2 * n)
+    margin = z * np.sqrt(ratio * (1 - ratio) / n + z**2 / (4 * n**2))
+    return (centre - margin) / denom
+
+
+def review_summary(ratio: float, n_reviews: int) -> tuple[str, str]:
+    """Résumé d'avis à la manière de la boutique Steam : libellé et couleur selon le taux et le volume."""
+    for threshold, min_reviews, label, color in REVIEW_TIERS:
+        if ratio >= threshold and n_reviews >= min_reviews:
+            return label, color
+    return "Négatives", "#a34c25"
+
+
+def art(app_id: int, css_class: str = "art") -> str:
+    """Capsule officielle du jeu ; si l'image manque, le motif de la vignette vide reste visible dessous."""
+    url = CAPSULE_URL.format(app_id=int(app_id))
+    return f'<div class="{css_class}"><div class="shot" style="background-image: url(\'{url}\')"></div></div>'
+
+
+def capsule_card(game: pd.Series) -> str:
+    """Carte produit du magasin (visuel, genre, résumé d'avis, prix) liée à la fiche Steam du jeu."""
+    label, color = review_summary(game["positive_ratio"], game["n_reviews"])
+    name = escape(str(game["game_name"]))
+    free = " free" if game["price"] == 0 else ""
+    return (
+        f'<a class="caps" href="{STORE_URL.format(app_id=int(game["app_id"]))}" target="_blank" '
+        f'rel="noopener" title="{name}">'
+        + art(game["app_id"])
+        + f'<div class="body"><div class="name">{name}</div>'
+        f'<div class="tags"><span>{escape(str(game["primary_genre"]))}</span>'
+        f'<span>{int(game["release_year"])}</span></div>'
+        f'<div class="foot"><span class="rev" style="color:{color}">{label}</span>'
+        f'<span class="price{free}">{price_label(game["price"])}</span></div>'
+        f'<div class="meta">{fmt_int(game["n_reviews"])} avis · {pct(game["positive_ratio"], 0)} positifs · '
+        f'{num(game["median_playtime"] / 60)} h médianes</div></div></a>'
+    )
+
+
+def shelf(games_shelf: pd.DataFrame) -> str:
+    """Rayon compact du magasin : vignette, nom et une mesure de contexte par jeu (colonne `contexte`)."""
+    rows = "".join(
+        f'<a class="row" href="{STORE_URL.format(app_id=int(g["app_id"]))}" target="_blank" rel="noopener">'
+        + art(g["app_id"], "mini")
+        + f'<div class="txt"><b>{escape(str(g["game_name"]))}</b><span>{escape(str(g["contexte"]))}</span>'
+        "</div></a>"
+        for _, g in games_shelf.iterrows()
+    )
+    return f'<div class="shelf">{rows}</div>'
 
 
 def insight(text: str) -> None:
@@ -307,6 +537,18 @@ with st.sidebar:
 # ======================================================================================================
 # En-tête
 # ======================================================================================================
+st.markdown(
+    '<div class="steam-nav">'
+    '<div class="brand"><div class="cog"></div>'
+    "<div><b>Steam Lakehouse</b><span>Magasin &amp; analyses</span></div></div>"
+    '<div class="rayons"><b>Boutique</b><span>Analyses</span><span>Genres</span>'
+    "<span>Segments</span><span>Architecture</span></div>"
+    '<div class="spacer"></div>'
+    f'<div class="corpus">Corpus : <b>{fmt_millions(TOTAL_REVIEWS)}</b> d\'avis · '
+    f"<b>{fmt_int(CATALOG_GAMES)}</b> jeux · snapshot <b>{SNAPSHOT_YEAR}</b></div>"
+    "</div>",
+    unsafe_allow_html=True,
+)
 st.title("Steam : ce qui fait le succès d'un jeu")
 st.markdown(
     '<div class="hero-badges"><span>HDFS 3.5 · 3 DataNodes</span><span>Apache Spark 4.2</span>'
@@ -318,8 +560,9 @@ st.caption(
     f"snapshot {SNAPSHOT_YEAR}) · Architecture Médaillon Bronze → Silver → Gold · source : couche Gold uniquement"
 )
 
-tabs = st.tabs(
+tab_store, tab_exec, tab_pareto, tab_trends, tab_segments, tab_archi = st.tabs(
     [
+        "🛒 Boutique",
         "📊 Vue exécutive",
         "🏆 Pareto & genres",
         "📈 Dynamique & vitalité",
@@ -329,9 +572,118 @@ tabs = st.tabs(
 )
 
 # ======================================================================================================
+# 0. Boutique : le catalogue segmenté présenté comme la vitrine du magasin
+# ======================================================================================================
+with tab_store:
+    if not empty_guard(games):
+        catalogue = games.assign(wilson=wilson_lower(games["positive_ratio"], games["n_reviews"]))
+
+        featured = catalogue.sort_values(["n_reviews", "wilson"], ascending=False).iloc[0]
+        f_label, f_color = review_summary(featured["positive_ratio"], featured["n_reviews"])
+        st.markdown(
+            '<div class="hero">'
+            + art(featured["app_id"])
+            + '<div class="side"><div class="eyebrow">À la une dans le périmètre filtré</div>'
+            f"<h3>{escape(str(featured['game_name']))}</h3>"
+            f'<div class="rev" style="color:{f_color}">{f_label} '
+            f"<small>· {fmt_int(featured['n_reviews'])} avis analysés</small></div>"
+            f'<div class="kpis">'
+            f"<div>Avis positifs<b>{pct(featured['positive_ratio'])}</b></div>"
+            f"<div>Prix<b>{price_label(featured['price'])}</b></div>"
+            f"<div>Temps de jeu médian<b>{num(featured['median_playtime'] / 60)} h</b></div>"
+            f"<div>Propriétaires<b>{fmt_int(featured['owners_mid'])}</b></div></div>"
+            f'<div class="why">Segment <b>{escape(str(featured["segment"]))}</b> · profil '
+            f"<b>{escape(str(featured['vitality_profile']))}</b> · sorti en "
+            f"{int(featured['release_year'])} ({int(featured['game_age'])} ans en {SNAPSHOT_YEAR}).</div>"
+            f'<a class="cta" href="{STORE_URL.format(app_id=int(featured["app_id"]))}" target="_blank" '
+            'rel="noopener">Voir la fiche sur Steam</a>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+
+        c1, c2, c3 = st.columns([2, 2, 1])
+        query = c1.text_input("Rechercher un jeu", placeholder="Nom du jeu…", label_visibility="collapsed")
+        sort_label = c2.selectbox("Trier par", list(STORE_SORTS), label_visibility="collapsed")
+        page_size = c3.selectbox("Jeux affichés", [12, 24, 48], index=1, label_visibility="collapsed")
+
+        shown = catalogue
+        if query:
+            shown = shown[shown["game_name"].str.contains(query, case=False, regex=False, na=False)]
+        sort_col, descending = STORE_SORTS[sort_label]
+        shown = shown.sort_values([sort_col, "n_reviews"], ascending=[descending, False])
+        st.caption(
+            f"{fmt_int(len(shown))} jeux correspondent · tri « {sort_label.lower()} » · "
+            f"{fmt_int(min(page_size, len(shown)))} capsules affichées"
+        )
+        if shown.empty:
+            st.warning("Aucun jeu ne porte ce nom dans le périmètre filtré : essayez un autre terme.")
+        else:
+            st.markdown(
+                '<div class="caps-grid">'
+                + "".join(capsule_card(g) for _, g in shown.head(page_size).iterrows())
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+
+        st.subheader("Les rayons du magasin")
+        shelves = [
+            (
+                "Les plus commentés",
+                catalogue.sort_values("n_reviews", ascending=False),
+                lambda g: f"{fmt_int(g['n_reviews'])} avis · {pct(g['positive_ratio'], 0)} positifs",
+                "Volume d'avis : le classement « ventes » du corpus, dominé par la classe A de Pareto.",
+            ),
+            (
+                "Pépites de niche",
+                catalogue[catalogue["segment"] == "Pépites de niche appréciées"].sort_values(
+                    "wilson", ascending=False
+                ),
+                lambda g: f"{pct(g['positive_ratio'], 0)} positifs · {fmt_int(g['n_reviews'])} avis",
+                "Très bien notés mais peu visibles : le classement par borne de Wilson les fait remonter.",
+            ),
+            (
+                "À surveiller",
+                catalogue[catalogue["segment"] == "Jeux décevants & controversés"].sort_values(
+                    "n_reviews", ascending=False
+                ),
+                lambda g: f"{pct(g['positive_ratio'], 0)} positifs · {pct(g['contrarian_ratio'], 0)} à "
+                "contre-courant",
+                "Satisfaction minoritaire et avis polarisés : le segment à risque réputationnel.",
+            ),
+        ]
+        cols = st.columns(3)
+        for col, (title, source, contexte, caption) in zip(cols, shelves):
+            with col:
+                st.markdown(f"**{title}**")
+                if source.empty:
+                    st.caption("Aucun jeu de ce rayon dans le périmètre filtré.")
+                    continue
+                rayon = source.head(6).copy()
+                rayon["contexte"] = [contexte(g) for _, g in rayon.iterrows()]
+                st.markdown(shelf(rayon), unsafe_allow_html=True)
+                st.caption(caption)
+        insight(
+            "La vitrine applique les mêmes règles que les analyses : le **volume d'avis** classe les têtes de gondole, "
+            "la **borne de Wilson** fait remonter les jeux très bien notés mais peu commentés (un jeu à 100 % sur "
+            "60 avis ne devance pas un classique noté sur 4 000 avis), et les **segments K-Means** servent de rayons."
+        )
+        explain(
+            """
+SELECT app_id, game_name, primary_genre, release_year, price, n_reviews, positive_ratio,
+       median_playtime, owners_mid, segment, vitality_profile
+FROM delta.`/lakehouse/gold/game_segments`
+ORDER BY n_reviews DESC;   -- tri « mieux notés » : borne de Wilson recalculée côté dashboard
+""",
+            "La vitrine lit la **seule table Gold `game_segments`** (un jeu par ligne) : les visuels sont les capsules "
+            "publiques de la boutique Steam, appelées par `app_id`, et aucune mesure n'est recalculée hors de Gold. "
+            "Le tri par défaut est le volume d'avis ; le tri qualité reprend la **borne basse de l'intervalle de "
+            "Wilson à 95 %** du classement J3, qui pénalise les petits effectifs.",
+        )
+
+# ======================================================================================================
 # 1. Vue exécutive
 # ======================================================================================================
-with tabs[0]:
+with tab_exec:
     st.markdown("##### Corpus complet")
     spark_years = trends[trends["is_reliable"]].sort_values("release_year")
     k = st.columns(4)
@@ -469,7 +821,7 @@ GROUP BY price_tier ORDER BY price_tier;
 # ======================================================================================================
 # 2. Pareto & genres
 # ======================================================================================================
-with tabs[1]:
+with tab_pareto:
     st.subheader("Concentration du marché : courbe de Pareto par genre")
     par = pareto.sort_values("rank_by_reviews").reset_index(drop=True)
     selected = par["primary_genre"].isin(genres)
@@ -641,7 +993,7 @@ FROM scored WHERE n_reviews >= 50;   -- table Gold : /lakehouse/gold/top_games_b
 # ======================================================================================================
 # 3. Dynamique temporelle & vitalité
 # ======================================================================================================
-with tabs[2]:
+with tab_trends:
     st.subheader("Cohortes par année de sortie (fenêtres LAG)")
     reliable_only = st.toggle(
         "Années fiables uniquement (≥ 30 jeux et couverture des avis ≥ 50 %)",
@@ -836,7 +1188,7 @@ FROM delta.`/lakehouse/gold/game_segments` GROUP BY vitality_profile;
 # ======================================================================================================
 # 4. Temps de jeu & segmentation K-Means
 # ======================================================================================================
-with tabs[3]:
+with tab_segments:
     if not empty_guard(games):
         st.subheader("Le temps de jeu fait-il la satisfaction ?")
         bands = (
@@ -1003,7 +1355,7 @@ FROM delta.`/lakehouse/gold/game_segments` GROUP BY segment;
 # ======================================================================================================
 # 5. Architecture & méthode
 # ======================================================================================================
-with tabs[4]:
+with tab_archi:
     st.subheader("Architecture Lakehouse Médaillon")
     stages = [
         ("Sources Kaggle", "steam-reviews : 3,76 M avis<br>steam-store-games : 27 075 jeux", ""),

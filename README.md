@@ -4,7 +4,8 @@
 
 **Data Lakehouse Médaillon de bout en bout sur un cluster HDFS distribué** : 3,76 millions d'avis Steam et
 27 075 jeux traversent les couches Bronze → Silver → Gold (Apache Spark + Delta Lake), alimentent des tests
-statistiques et une segmentation K-Means (Spark MLlib), puis un dashboard décisionnel Streamlit.
+statistiques et une segmentation K-Means (Spark MLlib), puis un dashboard décisionnel Streamlit aux
+couleurs de la boutique Steam.
 
 ![HDFS](https://img.shields.io/badge/HDFS-3.5-66c0f4) ![Spark](https://img.shields.io/badge/Apache%20Spark-4.2-e25a1c)
 ![Delta Lake](https://img.shields.io/badge/Delta%20Lake-4.4-00add4) ![MLlib](https://img.shields.io/badge/Spark%20MLlib-K--Means-2a475e)
@@ -19,7 +20,7 @@ statistiques et une segmentation K-Means (Spark MLlib), puis un dashboard décis
 | **Question métier** | Quels facteurs (prix, genre, ancienneté, temps de jeu) sont associés à une meilleure réception des joueurs, et peut-on segmenter les jeux en profils actionnables ? |
 | **Données** | [`andrewmvd/steam-reviews`](https://www.kaggle.com/datasets/andrewmvd/steam-reviews) (faits : 3 763 740 avis, ~100 Mo) × [`nikdavis/steam-store-games`](https://www.kaggle.com/datasets/nikdavis/steam-store-games) (dimension : 27 075 jeux), jointure `app_id = appid` |
 | **Architecture** | Cluster HDFS 1 NameNode + 3 DataNodes (blocs 16 Mo, réplication 2) → Bronze → Silver → Gold en Delta Lake → Streamlit |
-| **Livrables** | 4 notebooks exécutés (J1 → J4), 4 tables Gold, dashboard en 5 onglets, tests automatisés (`task test:all`, `task test:dashboard`) |
+| **Livrables** | 4 notebooks exécutés (J1 → J4), 4 tables Gold, dashboard aux couleurs de la boutique Steam (vitrine + 5 onglets d'analyse), tests automatisés (`task test:all`, `task test:dashboard`) |
 
 ### Résultats clés
 
@@ -78,11 +79,13 @@ statistiques et une segmentation K-Means (Spark MLlib), puis un dashboard décis
 
 ## Dashboard
 
-Le dashboard lit **uniquement la couche Gold** (4 tables Delta, mises en cache) et s'organise en 5 onglets,
-chacun avec un éclairage métier et la requête SQL + la justification statistique de chaque analyse :
+Le dashboard lit **uniquement la couche Gold** (4 tables Delta, mises en cache) et reprend les codes de la
+boutique Steam : une **vitrine** qui présente le catalogue segmenté comme un magasin, puis 5 onglets
+d'analyse, chacun avec un éclairage métier et la requête SQL + la justification statistique :
 
 | Onglet | Contenu |
 |---|---|
+| **Boutique** | Vitrine du catalogue : jeu à la une, capsules officielles Steam (visuel, genre, résumé d'avis, prix), recherche et tris (volume, borne de Wilson, temps de jeu, prix, année), rayons « les plus commentés », « pépites de niche » et « à surveiller » |
 | **Vue exécutive** | KPI du corpus (avis, jeux, satisfaction) avec mini-tendances, KPI du périmètre filtré avec écarts, satisfaction / utilité / polarisation par gamme de prix, gratuit vs payant |
 | **Pareto & genres** | Courbe de Pareto (seuil 80 %, classes A/B/C), moyenne vs médiane, distributions médiane + IQR, top 10 par genre (borne de Wilson) |
 | **Dynamique & vitalité** | Cohortes annuelles en petits multiples (volume, prix, satisfaction), variations `LAG`, profils de vitalité « toujours joué vs jeu mort » |
@@ -90,6 +93,9 @@ chacun avec un éclairage métier et la requête SQL + la justification statisti
 | **Architecture & méthode** | Pipeline Médaillon, chiffres clés de l'infrastructure, qualité des données et compromis |
 
 Filtres de la barre latérale : genres, gamme de prix, années de sortie, segments K-Means, profils de vitalité.
+Ils s'appliquent aussi à la vitrine, qui joue alors le rôle de facettes du magasin. Les visuels des capsules
+sont les images publiques de la boutique Steam, appelées par `app_id` : aucune donnée n'est lue hors de Gold,
+et un visuel indisponible laisse apparaître la vignette neutre.
 
 ### Aperçu
 
@@ -155,7 +161,7 @@ task test:dashboard
 ```text
 .
 ├── app/
-│   ├── dashboard.py            # Dashboard Streamlit (5 onglets, lecture Gold uniquement)
+│   ├── dashboard.py            # Dashboard Streamlit (vitrine boutique + 5 onglets, lecture Gold seule)
 │   └── test_dashboard.py       # Tests AppTest : rendu, filtres, cas vides (task test:dashboard)
 ├── notebooks/
 │   ├── J1_HDFS_Ingestion_Bronze.ipynb        # HDFS, blocs 16 Mo, crash-test DataNode, Bronze
