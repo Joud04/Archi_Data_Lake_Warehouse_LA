@@ -21,7 +21,7 @@ def app() -> AppTest:
 
 
 def test_rendu_complet(app: AppTest) -> None:
-    assert len(app.tabs) == 5
+    assert len(app.tabs) == 6  # vitrine boutique + 5 onglets d'analyse
     assert len(app.get("plotly_chart")) >= 10
     assert len(app.expander) >= 7  # requête SQL + justification sous chaque analyse clé
     assert not app.error and not app.warning
@@ -44,6 +44,20 @@ def test_filtres_reactifs(app: AppTest) -> None:
     toggle = next(w for w in app.toggle if w.label.startswith("Années fiables"))
     toggle.set_value(False).run()
     assert not app.exception, app.exception
+
+
+def test_vitrine_boutique(app: AppTest) -> None:
+    html = "\n".join(m.value for m in app.markdown)
+    assert 'class="caps"' in html, "la vitrine doit afficher des capsules de jeux"
+    assert "store.steampowered.com" in html, "chaque capsule renvoie vers la fiche Steam du jeu"
+    tri = next(w for w in app.selectbox if w.label == "Trier par")
+    for option in tri.options:  # chaque tri doit rester valide sur le périmètre filtré
+        tri.set_value(option).run()
+        assert not app.exception, (option, app.exception)
+    recherche = next(w for w in app.text_input if w.label == "Rechercher un jeu")
+    recherche.set_value("zzz-aucun-jeu-ne-porte-ce-nom").run()
+    assert app.warning, "une recherche sans résultat doit avertir, pas échouer"
+    recherche.set_value("").run()
 
 
 def test_filtre_vide_sans_exception(app: AppTest) -> None:
